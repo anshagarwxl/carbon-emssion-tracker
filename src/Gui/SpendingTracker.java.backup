@@ -1,0 +1,167 @@
+package Gui;
+
+import db.DbConnect;
+import com.toedter.calendar.JDateChooser;
+
+import javax.swing.*;
+import javax.swing.table.DefaultTableModel;
+import java.awt.*;
+import java.awt.event.*;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.List;
+
+public class SpendingTracker extends JFrame {
+    private DbConnect db;
+    private JComboBox<String> categoryCombo;
+    private JTextField amountField;
+    private JDateChooser dateChooser;
+    private JTable table;
+    private DefaultTableModel tableModel;
+    private JLabel totalSpendingLabel;
+    private JLabel totalEmissionsLabel;
+
+    public SpendingTracker() {
+        db = new DbConnect();
+        setTitle("Spending Tracker with Carbon Emission Estimator");
+        setSize(700, 500);
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setLocationRelativeTo(null);
+
+        initComponents();
+        loadCategories();
+        loadSpendings();
+        updateTotals();
+    }
+
+    private void initComponents() {
+        JPanel inputPanel = new JPanel(new FlowLayout());
+
+        categoryCombo = new JComboBox<>();
+        amountField = new JTextField(10);
+        dateChooser = new JDateChooser();
+        dateChooser.setDateFormatString("yyyy-MM-dd");
+        dateChooser.setDate(new Date());
+
+        JButton addButton = new JButton("Add");
+        JButton refreshButton = new JButton("Refresh");
+        JButton deleteButton = new JButton("Delete");
+
+        inputPanel.add(new JLabel("Category:"));
+        inputPanel.add(categoryCombo);
+        inputPanel.add(new JLabel("Amount:"));
+        inputPanel.add(amountField);
+        inputPanel.add(new JLabel("Date:"));
+        inputPanel.add(dateChooser);
+        inputPanel.add(addButton);
+        inputPanel.add(refreshButton);
+        inputPanel.add(deleteButton);
+
+        String[] columns = {"ID", "Date", "Category", "Amount (INR)", "Carbon Emissions (kg CO₂e)"};
+        tableModel = new DefaultTableModel(columns, 0) {
+            public boolean isCellEditable(int row, int column) {
+                return false;
+            }
+        };
+        table = new JTable(tableModel);
+        JScrollPane scrollPane = new JScrollPane(table);
+
+        totalSpendingLabel = new JLabel("Total Spending: 0.00 INR");
+        totalEmissionsLabel = new JLabel("Total Emissions: 0.00 kg CO₂e");
+
+        JPanel summaryPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        summaryPanel.add(totalSpendingLabel);
+        summaryPanel.add(Box.createHorizontalStrut(20));
+        summaryPanel.add(totalEmissionsLabel);
+
+        add(inputPanel, BorderLayout.NORTH);
+        add(scrollPane, BorderLayout.CENTER);
+        add(summaryPanel, BorderLayout.SOUTH);
+
+        addButton.addActionListener(e -> addSpending());
+        refreshButton.addActionListener(e -> {
+            loadSpendings();
+            updateTotals();
+        });
+        deleteButton.addActionListener(e -> deleteSelectedSpending());
+    }
+
+    private void loadCategories() {
+        List<String> categories = db.getCategories();
+        categoryCombo.removeAllItems();
+        for (String cat : categories) {
+            categoryCombo.addItem(cat);
+        }
+    }
+
+    private void loadSpendings() {
+        tableModel.setRowCount(0);
+        List<Object[]> spendings = db.getAllSpendings();
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+        for (Object[] row : spendings) {
+            // row: id, category, date, amount, kg_co2e
+            Object[] tableRow = new Object[]{
+                row[0],
+                row[2], // date
+                row[1], // category
+                String.format("%.2f", row[3]),
+                String.format("%.4f", row[4])
+            };
+            tableModel.addRow(tableRow);
+        }
+    }
+
+    private void addSpending() {
+        String category = (String) categoryCombo.getSelectedItem();
+        String amountText = amountField.getText().trim();
+        Date date = dateChooser.getDate();
+
+        if (category == null || amountText.isEmpty() || date == null) {
+            JOptionPane.showMessageDialog(this, "Please fill all fields.", "Input Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        double amount;
+        try {
+            amount = Double.parseDouble(amountText);
+            if (amount < 0) throw new NumberFormatException();
+        } catch (NumberFormatException e) {
+            JOptionPane.showMessageDialog(this, "Please enter a valid positive amount.", "Input Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
+        SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd");
+        String dateStr = sdf.format(date);
+
+        db.addSpending(category, dateStr, amount);
+        loadSpendings();
+        updateTotals();
+        amountField.setText("");
+        dateChooser.setDate(new Date());
+    }
+
+    private void deleteSelectedSpending() {
+        int selectedRow = table.getSelectedRow();
+        if (selectedRow == -1) {
+            JOptionPane.showMessageDialog(this, "Please select a spending to delete.", "Selection Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+        int id = (int) tableModel.getValueAt(selectedRow, 0);
+        db.deleteSpending(id);
+        loadSpendings();
+        updateTotals();
+    }
+
+    private void updateTotals() {
+        double[] totals = db.getTotals();
+        totalSpendingLabel.setText(String.format("Total Spending: %.2f INR", totals[0]));
+        totalEmissionsLabel.setText(String.format("Total Emissions: %.4f kg CO₂e", totals[1]));
+    }
+
+    public static void main(String[] args) {
+        SwingUtilities.invokeLater(() -> {
+            SpendingTracker app = new SpendingTracker();
+            app.setVisible(true);
+        });
+    }
+}
